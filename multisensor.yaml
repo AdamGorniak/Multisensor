@@ -1,0 +1,159 @@
+esphome:
+  name: czujnik-obecnosci
+  friendly_name: Czujnik Obecności
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: arduino
+
+# --- Logowanie i sieć ---
+logger:
+  baud_rate: 0
+
+api:
+ota:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Czujnik-Setup"
+    password: "12345678"
+
+captive_portal:
+
+# --- Magistrala I2C (OLED + czujniki) ---
+i2c:
+  sda: 6
+  scl: 7
+  scan: true
+
+# --- Czcionka z Google Fonts ---
+font:
+  - file: "gfonts://Roboto Mono"
+    id: font_s
+    size: 8
+
+# --- UART dla LD2420 ---
+uart:
+  id: uart_for_ld2420
+  tx_pin: 3
+  rx_pin: 4
+  baud_rate: 256000
+
+# --- Wyświetlacz OLED 0.42" ---
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 72x40"
+    address: 0x3C
+    id: oled
+    update_interval: 1s
+    lambda: |-
+      static int page = 0;
+      static unsigned long last_page_change = 0;
+      
+      // Automatyczna zmiana strony co 5 sekund
+      if (millis() - last_page_change > 5000) {
+        page = (page + 1) % 3; // Przełącz między 3 stronami (0, 1, 2)
+        last_page_change = millis();
+      }
+
+      if (page == 0) {
+        it.printf(0, 0, id(font_s), "LD2420");
+        if (id(ld_dist).has_state()) {
+          it.printf(0, 10, id(font_s), "Ruch: %.2fm", id(ld_dist).state);
+        }
+        if (id(ld_presence).has_state()) {
+          it.printf(0, 20, id(font_s), "Obec: %s", id(ld_presence).state ? "TAK" : "NIE");
+        }
+      } else if (page == 1) {
+        if (id(temp_aht).has_state()) {
+          it.printf(0, 0, id(font_s), "Temp: %.1fC", id(temp_aht).state);
+        }
+        if (id(hum_aht).has_state()) {
+          it.printf(0, 10, id(font_s), "Wilg: %.0f%%", id(hum_aht).state);
+        }
+        if (id(press_bmp).has_state()) {
+          it.printf(0, 20, id(font_s), "Cisn: %.0fhPa", id(press_bmp).state);
+        }
+      } else if (page == 2) {
+        if (id(bh1750_light).has_state()) {
+          it.printf(0, 0, id(font_s), "LUX: %.0f", id(bh1750_light).state);
+        }
+        if (id(wifi_signal_db).has_state()) {
+          it.printf(0, 10, id(font_s), "WiFi: %.0fdBm", id(wifi_signal_db).state);
+        }
+        it.printf(0, 20, id(font_s), "%s", id(ld_presence).state ? "RUCH WYKRYTY" : "SPOKOJ");
+      }
+
+# --- Główny komponent ("hub") LD2420 ---
+ld2420:
+  id: ld2420_hub
+  uart_id: uart_for_ld2420
+
+# --- Definicje wszystkich sensorów ---
+sensor:
+  # Czujnik odległości z radaru LD2420
+  - platform: ld2420
+    ld2420_id: ld2420_hub
+    moving_distance:
+      name: "Odległość ruchu"
+      id: ld_dist
+
+  # Czujnik AHT20
+  - platform: aht10
+    temperature:
+      name: "Temperatura AHT20"
+      id: temp_aht
+    humidity:
+      name: "Wilgotność AHT20"
+      id: hum_aht
+    update_interval: 10s
+
+  # Czujnik BMP280
+  - platform: bmp280_i2c
+    temperature:
+      name: "Temperatura BMP280"
+      disabled_by_default: true
+    pressure:
+      name: "Ciśnienie BMP280"
+      id: press_bmp
+    address: 0x76
+    update_interval: 10s
+
+  # Czujnik BH1750
+  - platform: bh1750
+    name: "Oświetlenie BH1750"
+    id: bh1750_light
+    address: 0x23
+    update_interval: 10s
+
+  # Czujnik sygnału WiFi
+  - platform: wifi_signal
+    name: "Sygnał WiFi"
+    id: wifi_signal_db
+    update_interval: 60s
+
+# --- Definicje sensorów binarnych (on/off) ---
+binary_sensor:
+  # Czujnik obecności z radaru LD2420
+  - platform: ld2420
+    ld2420_id: ld2420_hub
+    has_target:
+      name: "Obecność LD2420"
+      id: ld_presence
+
+# --- Pasek LED WS2812x (4 diody) ---
+light:
+  - platform: neopixelbus
+    variant: WS2812
+    type: GRB
+    pin: 0
+    num_leds: 4
+    name: "ws2812x"
+    id: led_strip
+    effects:
+      - addressable_rainbow:
+      - addressable_scan:
+      - addressable_twinkle:
